@@ -1540,6 +1540,7 @@ const pubKeyOf=me=>packV2(me)+'#'+phash(okPhoto(me.photo));
 function setSync(st){FB.status=st;const el=document.getElementById('sync-msg');if(el)el.innerHTML=syncText()}
 function syncText(){
   const me=meOf();
+  if(DEMO) return '<span class="sdot"></span>데모라서 저장하지 않아요';
   if(!me||!me.classes.length) return '<span class="sdot"></span>수업을 넣으면 공유할 수 있어요';
   if(FB.status==='saving') return '<span class="sdot wait"></span>저장 중…';
   if(FB.status==='error') return '<span class="sdot err"></span>오프라인 · 연결되면 저장돼요 <button class="linkbtn" data-act="syncNow">다시 시도</button>';

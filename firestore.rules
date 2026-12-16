@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function validPerson(d) {
+      return d.keys().hasOnly(['owner','name','color','data','updatedAt','photo'])
+        && d.owner == request.auth.uid
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 30
+        && d.color is string && d.color.size() <= 7
+        && d.data is string && d.data.size() <= 6000
+        && d.updatedAt == request.time
+        && (!('photo' in d) || (d.photo is string && d.photo.size() <= 40000
+            && d.photo.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')));
+    }
+    function validLoc(d) {
+      return d.keys().hasOnly(['owner','lat','lng','acc','t','at'])
+        && d.owner == request.auth.uid
+        && d.lat is number && d.lat >= -90 && d.lat <= 90
+        && d.lng is number && d.lng >= -180 && d.lng <= 180
+        && d.acc is number && d.acc >= 0 && d.acc <= 10000
+        && d.t is number
+        && d.at == request.time;
+    }
+    function ownsCode(code) {
+      return request.auth != null
+        && get(/databases/$(db)/documents/people/$(code)).data.owner == request.auth.uid;
+    }
+
+    // Each person's timetable
+    match /people/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.auth != null
+        && code.size() >= 8 && code.size() <= 12
+        && validPerson(request.resource.data)
+        && existsAfter(/databases/$(db)/documents/secrets/$(code));
+      allow update: if request.auth != null
+        && validPerson(request.resource.data)
+        && (resource.data.owner == request.auth.uid
+            || existsAfter(/databases/$(db)/documents/claims/$(code + '_' + request.auth.uid)));
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+    }
+
+    // Recovery secret (nobody can read it)
+    match /secrets/{code} {
+      allow read, update, delete: if false;
+      allow create: if request.auth != null
+        && !exists(/databases/$(db)/documents/people/$(code))
+        && getAfter(/databases/$(db)/documents/people/$(code)).data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['s'])
+        && request.resource.data.s is string && request.resource.data.s.size() >= 20;
+    }
+
+    // Take ownership back with a backup code
+    match /claims/{id} {
+      allow read, update, delete: if false;
+      allow create: if request.auth != null
+        && id.matches('.+_' + request.auth.uid)
+        && request.resource.data.keys().hasOnly(['s'])
+        && request.resource.data.s == get(/databases/$(db)/documents/secrets/$(id.split('_')[0])).data.s;
+    }
+
+    // Friend list per Google account
+    match /users/{uid} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.keys().hasOnly(['list','updatedAt'])
+        && request.resource.data.list is string && request.resource.data.list.size() <= 30000
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // "Add me back" requests between friends
+    match /inbox/{code}/req/{from} {
+      allow create, update: if request.auth != null
+        && get(/databases/$(db)/documents/people/$(from)).data.owner == request.auth.uid
+        && exists(/databases/$(db)/documents/people/$(code))
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time;
+      allow read, delete: if request.auth != null
+        && get(/databases/$(db)/documents/people/$(code)).data.owner == request.auth.uid;
+    }
+
+    // Live location: readable by anyone with the code, written only by its owner
+    match /locs/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if ownsCode(code) && validLoc(request.resource.data);
+      allow delete: if ownsCode(code);
+    }
+  }
+}
