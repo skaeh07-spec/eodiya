@@ -525,6 +525,9 @@ body.scrolled::before{opacity:0}
 .mapbox .maplibregl-ctrl-attrib{font-size:10px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--muted)}
 .mapbox .maplibregl-ctrl-attrib a{color:var(--muted)}
 .mapbox .maplibregl-ctrl-attrib-button{background-color:var(--panel)}
+.demobar{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:color-mix(in srgb,var(--accent,#4B5BFF) 14%,var(--panel));font-size:13px;line-height:1.35}
+.demobar b{margin-right:4px}
+.demobar a{flex:none;font-weight:700;color:inherit;text-decoration:none;padding:5px 11px;border-radius:999px;background:var(--panel)}
 </style>
 </head>
 <body>
@@ -550,7 +553,8 @@ body.scrolled::before{opacity:0}
 </div>
 
 <script>
-const APP_VER='1008-5';
+const APP_VER='1216-1';
+const DEMO=/[?&]demo\b/.test(location.search); // ?demo: a sandbox with made-up friends, nothing saved or sent
 const PUSH_URL='https://eodiya-push.dgdogeon06.workers.dev'; // Cloudflare Worker 주소 (예: https://eodiya-push.이름.workers.dev)
 const TAB_TITLES={now:'지금 어디?',grid:'시간표',free:'같이 비는 시간',manage:'친구',me:'내 시간표'};
 const DAYS=['월','화','수','목','금','토','일'];
@@ -598,14 +602,14 @@ function fixMe(){
   state.friends=[main,...state.friends.filter(f=>f!==main)];
   return true;
 }
-function save(){try{localStorage.setItem('eodiya',JSON.stringify(state))}catch(e){} if(typeof schedulePublish==='function'){schedulePublish();scheduleAcct();schedulePushSync();schedulePings()}}
+function save(){if(DEMO)return;try{localStorage.setItem('eodiya',JSON.stringify(state))}catch(e){} if(typeof schedulePublish==='function'){schedulePublish();scheduleAcct();schedulePushSync();schedulePings()}}
 const uid=()=>Math.random().toString(36).slice(2,9);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 function dur(m){const h=Math.floor(m/60),r=m%60;return (h?h+'시간':'')+(h&&r?' ':'')+(r?r+'분':'')}
 
 /* ---------- time reference ---------- */
-function nowRef(){const d=new Date();return{day:(d.getDay()+6)%7,min:d.getHours()*60+d.getMinutes()}}
+function nowRef(){const d=new Date();if(DEMO)return demoNow();return{day:(d.getDay()+6)%7,min:d.getHours()*60+d.getMinutes()}}
 function ref(){
   if(live) return nowRef();
   const [h,m]=(document.getElementById('timeSel').value||'12:00').split(':').map(Number);
@@ -1325,7 +1329,7 @@ function render(){
   const focusId=document.activeElement&&document.activeElement.id;
   if(meOf()&&meOf().classes.length) shareLink().catch(()=>{});
   if(tab==='me') prepBackup();
-  v.innerHTML=pendingHTML()+(tab==='now'?viewNow():tab==='grid'?viewGrid():tab==='free'?viewFree():tab==='me'?viewMe():viewManage());
+  v.innerHTML=(DEMO?demoBarHTML():'')+pendingHTML()+(tab==='now'?viewNow():tab==='grid'?viewGrid():tab==='free'?viewFree():tab==='me'?viewMe():viewManage());
   if(tab==='now')mountMap();
   Object.entries(keep).forEach(([id,val])=>{const e=document.getElementById(id);if(e&&!e.value)e.value=val});
   if(focusId){const e=document.getElementById(focusId);if(e)e.focus()}
@@ -1508,6 +1512,7 @@ const FB={db:null,auth:null,ready:null,status:'off'}; // status: off|saving|save
 function rand(n){const a='abcdefghijkmnpqrstuvwxyz23456789',b=new Uint32Array(n);crypto.getRandomValues(b);return [...b].map(x=>a[x%a.length]).join('')}
 function loadScript(src){return new Promise((res,rej)=>{const e=document.createElement('script');e.src=src;e.onload=res;e.onerror=()=>{e.remove();rej(new Error('load '+src))};document.head.appendChild(e)})}
 function initFB(){
+  if(DEMO) return Promise.reject(Object.assign(new Error('demo'),{code:'demo'}));
   if(FB.ready) return FB.ready;
   const base='https://www.gstatic.com/firebasejs/10.12.2/';
   FB.ready=(async()=>{
@@ -1528,6 +1533,7 @@ async function authReady(){
 }
 // only needed to WRITE (publish my timetable, log in, delete): creates an anonymous login if there is none
 async function fbUser(){
+  if(DEMO) throw Object.assign(new Error('demo'),{code:'demo'});
   return (await authReady())||(await FB.auth.signInAnonymously()).user;
 }
 const pubKeyOf=me=>packV2(me)+'#'+phash(okPhoto(me.photo));
@@ -1578,7 +1584,7 @@ async function publishMe(){
   }catch(e){console.warn('publish failed',e);setSync('error')}
   finally{pubRunning=false; const m=meOf(); if(m&&m.pubKey!==pubKeyOf(m)&&FB.status!=='error') schedulePublish()}
 }
-function localSave(){try{localStorage.setItem('eodiya',JSON.stringify(state))}catch(e){}}
+function localSave(){if(DEMO)return;try{localStorage.setItem('eodiya',JSON.stringify(state))}catch(e){}}
 async function fetchPerson(code){
   await initFB();
   const snap=await FB.db.collection('people').doc(code).get();
@@ -1668,6 +1674,7 @@ const removedSet=()=>new Set(state.removed||[]);
 function josa(w,a,b){const c=String(w).charCodeAt(String(w).length-1);return w+(c>=0xAC00&&c<=0xD7A3&&(c-0xAC00)%28?a:b)}
 let pingBusy=false;
 async function syncPings(){
+  if(DEMO) return;
   const me=meOf(); if(!me||!me.code||pingBusy) return;
   const sent=new Set((state.pinged||[]).filter(x=>x.startsWith(me.code+'>')));
   const todo=others().filter(f=>f.code&&!f.gone&&!sent.has(me.code+'>'+f.code));
@@ -1907,6 +1914,7 @@ function distM(a,b){const R=6371e3,r=Math.PI/180,dla=(b.lat-a.lat)*r,dlo=(b.lng-
   const x=Math.sin(dla/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dlo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 
 function startGeo(){
+  if(DEMO) return;
   if(!locOn()||geoWatch!==null||!('geolocation' in navigator)||document.visibilityState!=='visible') return;
   geoWatch=navigator.geolocation.watchPosition(p=>{
     const first=!myPos;
@@ -1922,6 +1930,7 @@ function startGeo(){
 }
 function stopGeo(){if(geoWatch!==null){navigator.geolocation.clearWatch(geoWatch);geoWatch=null}}
 async function sendLoc(force){
+  if(DEMO){if(locOn()&&myPos)locOkAt=locOkAt||Date.now();return}
   const me=meOf(); if(!locOn()||!myPos||!me||!me.code||locSending) return;
   const moved=!locLastPos||distM(locLastPos,myPos)>=25, since=Date.now()-locLastSent;
   if(!force&&!(moved&&since>=15000)&&since<120000) return;   // moved 25m+ (max every 15s), or a 2-min heartbeat
@@ -2152,6 +2161,56 @@ function placeOf(l){
 }
 const withPlace=(l,rest)=>{const p=placeOf(l);return p?esc(p)+(rest?' · '+rest:''):rest};
 
+/* ---------- ?demo: made-up friends around campus, so the app can be tried without any friends ----------
+   The timetable is built around "now", so whatever the time, someone is in class, someone is free
+   and someone skipped. Outside 9:30–17:30 on a weekday it pretends it is early afternoon. */
+function demoNow(){
+  const d=new Date(),day=(d.getDay()+6)%7,min=d.getHours()*60+d.getMinutes();
+  const wk=day<5&&min>=570&&min<=1050;
+  return {day:wk?day:2,min:wk?min:13*60+10};
+}
+const DEMO_SPOTS={DC:[43.47282,-80.54210],MC:[43.47213,-80.54393],DP:[43.46981,-80.54210],SLC:[43.47177,-80.54563],E7:[43.47302,-80.53956]};
+let demoAt={};
+function startDemo(){
+  const r=demoNow(),T=Math.round(r.min/10)*10,d=r.day,o=(d+2)%5,o2=(d+4)%5,a=(d+1)%5,b=(d+3)%5;
+  const C=(course,type,days,start,end,loc,x)=>Object.assign({id:uid(),course,type,days:[...new Set(days)].sort((a,b)=>a-b),start,end,loc},x||{});
+  const P=PALETTE;
+  state={friends:[
+    {id:'dme',isMe:true,name:'도건',color:'#4B5BFF',code:'demo000me',classes:[
+      C('CS 136','LEC',[d,o],T-80,T-10,'MC 4020'),C('MATH 138','LEC',[d,o2],T+90,T+140,'MC 2065'),C('ECON 101','LEC',[o],T+20,T+100,'HH 1101'),C('CS 136','LAB',[a],T-20,T+60,'MC 3003'),C('MATH 136','LEC',[a,b],T-120,T-70,'MC 2054')]},
+    {id:'d1',name:'민준',color:P[1],code:'demo00001',classes:[
+      C('CS 136','LEC',[d,o],T-40,T+40,'DC 1350'),C('MATH 138','TUT',[o2],T+60,T+110,'MC 4045'),C('STAT 230','LEC',[d,b],T+100,T+150,'RCH 101'),C('CS 136','LAB',[a],T-20,T+60,'MC 3003')]},
+    {id:'d2',name:'서연',color:P[2],code:'demo00002',classes:[
+      C('PSYCH 101','LEC',[d,o2],T+70,T+150,'AL 116'),C('ENGL 109','SEM',[o],T-60,T+20,'EV3 1408'),C('BIOL 130','LEC',[d,a,b],T-180,T-110,'STC 0060')],
+      status:{e:'📚',t:'도서관에서 과제 중',u:Date.now()+95*60e3}},
+    {id:'d3',name:'지호',color:P[3],code:'demo00003',classes:[
+      C('ECE 105','LEC',[d,o],T-30,T+50,'E7 5353',{skip:dateKey(d)}),C('MATH 117','LEC',[d,o2],T+120,T+170,'E7 4053'),C('ECE 150','LAB',[o],T+30,T+150,'E2 2363'),C('PHYS 115','LEC',[a,b],T-90,T-10,'E7 4043')]},
+    {id:'d4',name:'하은',color:P[4],code:'demo00004',classes:[
+      C('AFM 101','LEC',[d,o],T+20,T+100,'HH 1101'),C('ECON 101','LEC',[o],T+20,T+100,'HH 1101'),C('SPCOM 100','LEC',[o2],T-50,T+30,'ML 246'),C('ECON 101','TUT',[a],T+80,T+130,'HH 1102'),C('AFM 131','LEC',[b],T-150,T-70,'HH 1101')]}
+  ],nearR:250,locOn:true};
+  demoAt={d1:2*60e3,d2:6*60e3,d3:27*60e3};
+  demoPlace();
+  render();
+  loadBlds().then(()=>{demoPlace();render();updateMap()}).catch(()=>{});
+  setTimeout(()=>{checkNear()},2500);
+}
+function bldCenter(code){ // middle of a real building outline, once OpenStreetMap data is in
+  const b=blds&&blds.filter(x=>x.c===code).sort((a,b)=>b.p.length-a.p.length)[0]; if(!b) return null;
+  let la=0,lo=0;b.p.forEach(x=>{la+=x[0];lo+=x[1]});la/=b.p.length;lo/=b.p.length;
+  return inPoly(la,lo,b.p)?[la,lo]:null;
+}
+function demoPlace(){
+  const at=code=>bldCenter(code)||DEMO_SPOTS[code];
+  const put=(id,code,dx,dy)=>{const f=state.friends.find(x=>x.id===id),q=at(code);
+    locs[f.code]={lat:q[0]+(dy||0),lng:q[1]+(dx||0),acc:id==='d3'?45:15,at:Date.now()-demoAt[id]}};
+  put('d1','DC');put('d2','DP');put('d3','SLC',.00012,-.00008);
+  const m=at('MC');myPos={lat:m[0],lng:m[1],acc:12,at:Date.now()};locOkAt=Date.now()-20e3;
+  placeCache.clear();
+}
+function demoBarHTML(){
+  return `<div class="demobar"><span><b>데모</b> 가짜 친구들이 캠퍼스에 있는 모습이에요. 아무것도 저장되지 않아요.</span><a href="./">실제 앱</a></div>`;
+}
+
 /* card = still preview (tap to open), full screen = free pan/zoom */
 let mapFull=false, mfEl=null, ignorePop=false;
 function applyMapMode(){
@@ -2259,6 +2318,7 @@ function pushHTML(){
 const pmsg=(t,c='')=>{const m=document.getElementById('push-msg');if(m){m.className='msg '+c;m.textContent=t}};
 async function pushSub(){const reg=await navigator.serviceWorker.ready;return reg.pushManager.getSubscription()}
 async function syncPush(sub){
+  if(DEMO) return;
   if(!PUSH_URL||!pushOn()) return;
   sub=sub||await pushSub(); if(!sub) return;
   const follows=others().filter(f=>f.code).map(f=>f.code);
@@ -2295,6 +2355,7 @@ async function disablePush(){
 function unb64uBytes(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
 // after I post a status: ask the server to tell my friends (it double-checks Firestore itself)
 async function notifyFriends(t){
+  if(DEMO) return;
   if(!PUSH_URL) return;
   for(let i=0;i<5;i++){
     await new Promise(r=>setTimeout(r,i?3000:1500));
@@ -2443,6 +2504,7 @@ view.addEventListener('click',e=>{const sm=e.target.closest('summary'),dt=sm&&sm
 view.addEventListener('click',async e=>{
   const t=e.target.closest('button'); if(!t) return;
   const d=t.dataset;
+  if(DEMO&&['login','logout','share','pushOnBtn','pushTest','syncNow','addCode','add','install','demo'].includes(d.act)){toast('데모에서는 쓸 수 없어요 · 실제 앱에서 해보세요');return}
   if(d.act==='goManage'){goTab('me');return}
   if(d.act==='demo'){demo();return}
   if(d.act==='add'){addFriend();return}
@@ -2599,7 +2661,8 @@ document.getElementById('sheet').addEventListener('click',e=>{
   if(e.target.id==='sheet'||(t&&t.dataset.act==='sheetClose')){sh.hidden=true;return}
   if(t&&(t.dataset.skip!==undefined||t.dataset.offb!==undefined)) toggleBlk(t.dataset);
 });
-load(); render(); checkHash(); startSync(); netBadge(); startGeo();
+if(DEMO){startDemo();netBadge()}
+else{load(); render(); checkHash(); startSync(); netBadge(); startGeo();}
 window.addEventListener('hashchange',()=>checkHash());
 setInterval(()=>{if(live&&tab!=='manage'&&tab!=='me'&&!typing())render()},30000);
 </script>
